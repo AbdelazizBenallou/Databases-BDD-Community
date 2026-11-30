@@ -1,0 +1,17 @@
+Windows:
+
+A. Afficher toutes les connexions et les ports en écoute
+	netstat -ano
+
+B. Afficher uniquement les ports en écoute
+	netstat -ano | findstr LISTENING
+
+D. Vérifier un port particulier
+	netstat -ano | findstr :5000
+	
+_____________________________________________________
+Linux:
+	ss -tulnp
+	ss -tnp state established
+	ss -tulnp | grep :5000
+	

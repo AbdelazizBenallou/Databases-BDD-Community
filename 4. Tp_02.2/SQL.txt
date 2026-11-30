@@ -1,0 +1,64 @@
+-- 1. Create database
+CREATE DATABASE cfa;
+
+-- 2. Select database
+USE cfa;
+
+-- 3. Create table
+CREATE TABLE stagiaire (
+    id INT AUTO_INCREMENT PRIMARY KEY,
+    nom VARCHAR(50) NOT NULL,
+    prenom VARCHAR(50) NOT NULL,
+    specialite VARCHAR(100) NOT NULL,
+    section VARCHAR(50) NOT NULL,
+    groupe VARCHAR(20) NOT NULL
+);
+
+-- 4. Insert records
+INSERT INTO stagiaire (nom, prenom, specialite, section, groupe)
+VALUES
+('Benali', 'Ahmed', 'BDD', 'Sec_01', 'G1'),
+('Amrani', 'Sara', 'Reseaux', 'Sec_01', 'G1'),
+('Haddad', 'Yacine', 'BDD', 'Sec_01', 'G2'),
+('Kaci', 'Lina', 'BDD', 'Sec_01', 'G2'),
+('Mansouri', 'Omar', 'Reseaux', 'Sec_01', 'G2');
+
+-- 5. Display all trainees
+SELECT * FROM stagiaire;
+
+-- 6. Display specific columns
+SELECT nom, prenom, specialite FROM stagiaire;
+
+-- 7. Search by ID
+SELECT * FROM stagiaire WHERE id = 1;
+
+-- 8. Search by group
+SELECT * FROM stagiaire WHERE groupe = 'G1';
+
+-- 9. Search by specialty
+SELECT * FROM stagiaire WHERE specialite = 'BDD';
+
+-- 10. Update a trainee
+UPDATE stagiaire
+SET nom = 'Benali',
+    specialite = 'Reseaux',
+    groupe = 'G2'
+WHERE id = 1;
+
+-- 11. Delete a trainee
+DELETE FROM stagiaire WHERE id = 5;
+
+-- 12. Count trainees
+SELECT COUNT(*) FROM stagiaire;
+
+-- 13. Count trainees by group
+SELECT groupe, COUNT(*)
+FROM stagiaire
+GROUP BY groupe;
+
+-- 14. Sort trainees by name
+SELECT * FROM stagiaire ORDER BY nom;
+
+-- 15. Display table structure
+DESCRIBE stagiaire;
+
