@@ -1,0 +1,2810 @@
+The following is a digest of the repository "src".
+This digest is designed to be easily parsed by Large Language Models.
+
+--- SUMMARY ---
+Repository: src
+Files Analyzed: 26
+Total Text Size: 86.97 KB
+Estimated Tokens (text only): ~17,737
+
+--- DIRECTORY STRUCTURE ---
+src/
+└── main/
+    ├── java/
+    │   └── com/
+    │       └── insfp/
+    │           ├── config/
+    │           │   ├── DatabaseConfig.java
+    │           │   └── ServerConfig.java
+    │           ├── controller/
+    │           │   ├── GroupeController.java
+    │           │   ├── ResponseFormatter.java
+    │           │   ├── SectionController.java
+    │           │   ├── SpecialiteController.java
+    │           │   └── StagiaireController.java
+    │           ├── model/
+    │           │   ├── Groupe.java
+    │           │   ├── Section.java
+    │           │   ├── Specialite.java
+    │           │   └── Stagiaire.java
+    │           ├── network/
+    │           │   ├── ClientHandler.java
+    │           │   ├── RequestDispatcher.java
+    │           │   └── TCPServer.java
+    │           ├── repository/
+    │           │   ├── GroupeRepository.java
+    │           │   ├── SectionRepository.java
+    │           │   ├── SpecialiteRepository.java
+    │           │   └── StagiaireRepository.java
+    │           ├── service/
+    │           │   ├── GroupeService.java
+    │           │   ├── SectionService.java
+    │           │   ├── ServiceException.java
+    │           │   ├── SpecialiteService.java
+    │           │   └── StagiaireService.java
+    │           └── Main.java
+    └── resources/
+        ├── db.properties
+        └── server.properties
+
+
+--- FILE CONTENTS ---
+============================================================
+FILE: main/java/com/insfp/config/DatabaseConfig.java
+============================================================
+package com.insfp.config;
+
+import java.io.IOException;
+import java.io.InputStream;
+import java.sql.Connection;
+import java.sql.DriverManager;
+import java.sql.SQLException;
+import java.util.Properties;
+
+/**
+ * Centralized JDBC configuration.
+ *
+ * <p>Reads connection settings from {@code db.properties} on the classpath and
+ * creates a new {@link Connection} for every call. A shared global connection is
+ * intentionally not used because the TCP server handles clients concurrently.</p>
+ */
+public final class DatabaseConfig {
+
+    private static final String CONFIG_FILE = "db.properties";
+
+    private static final String URL;
+    private static final String USERNAME;
+    private static final String PASSWORD;
+
+    static {
+        Properties properties = new Properties();
+
+        try (InputStream input = DatabaseConfig.class
+                .getClassLoader()
+                .getResourceAsStream(CONFIG_FILE)) {
+
+            if (input == null) {
+                throw new IllegalStateException(
+                        "Configuration file not found on classpath: " + CONFIG_FILE);
+            }
+
+            properties.load(input);
+
+        } catch (IOException e) {
+            throw new IllegalStateException(
+                    "Unable to read configuration file: " + CONFIG_FILE, e);
+        }
+
+        URL = require(properties, "db.url");
+        USERNAME = require(properties, "db.username");
+        PASSWORD = properties.getProperty("db.password", "");
+
+        String driver = properties.getProperty("db.driver", "com.mysql.cj.jdbc.Driver");
+        try {
+            Class.forName(driver);
+        } catch (ClassNotFoundException e) {
+            throw new IllegalStateException("JDBC driver not found: " + driver, e);
+        }
+    }
+
+    private DatabaseConfig() {
+    }
+
+    /**
+     * Opens a new database connection. The caller is responsible for closing it,
+     * preferably with try-with-resources.
+     *
+     * @return a new JDBC connection
+     * @throws SQLException if the connection cannot be established
+     */
+    public static Connection getConnection() throws SQLException {
+        return DriverManager.getConnection(URL, USERNAME, PASSWORD);
+    }
+
+    private static String require(Properties properties, String key) {
+        String value = properties.getProperty(key);
+        if (value == null || value.isBlank()) {
+            throw new IllegalStateException(
+                    "Missing required configuration property: " + key);
+        }
+        return value.trim();
+    }
+}
+
+
+============================================================
+FILE: main/java/com/insfp/config/ServerConfig.java
+============================================================
+package com.insfp.config;
+
+import java.io.IOException;
+import java.io.InputStream;
+import java.util.Properties;
+
+public final class ServerConfig {
+
+    private static final String CONFIG_FILE = "server.properties";
+
+    private static final String HOST;
+    private static final int PORT;
+    private static final int THREADS;
+
+    static {
+        Properties properties = new Properties();
+
+        try (InputStream input = ServerConfig.class
+                .getClassLoader()
+                .getResourceAsStream(CONFIG_FILE)) {
+
+            if (input != null) {
+                properties.load(input);
+            }
+
+        } catch (IOException e) {
+            throw new IllegalStateException(
+                    "Unable to read configuration file: " + CONFIG_FILE, e);
+        }
+
+        HOST = System.getProperty(
+                "server.host",
+                properties.getProperty("server.host", "0.0.0.0")).trim();
+
+        PORT = parsePort(System.getProperty(
+                "server.port",
+                properties.getProperty("server.port", "5000")));
+
+        THREADS = parseThreads(System.getProperty(
+                "server.threads",
+                properties.getProperty("server.threads", "50")));
+
+        if (HOST.isEmpty()) {
+            throw new IllegalStateException("server.host must not be empty");
+        }
+    }
+
+    private ServerConfig() {
+    }
+
+    public static String getHost() {
+        return HOST;
+    }
+
+    public static int getPort() {
+        return PORT;
+    }
+
+    public static int getThreads() {
+        return THREADS;
+    }
+
+    private static int parsePort(String value) {
+        try {
+            int port = Integer.parseInt(value.trim());
+            if (port < 1 || port > 65535) {
+                throw new NumberFormatException("out of range");
+            }
+            return port;
+        } catch (NumberFormatException e) {
+            throw new IllegalStateException("Invalid server.port: " + value, e);
+        }
+    }
+
+    private static int parseThreads(String value) {
+        try {
+            int threads = Integer.parseInt(value.trim());
+            if (threads < 1) {
+                throw new NumberFormatException("out of range");
+            }
+            return threads;
+        } catch (NumberFormatException e) {
+            throw new IllegalStateException("Invalid server.threads: " + value, e);
+        }
+    }
+}
+
+
+============================================================
+FILE: main/java/com/insfp/controller/GroupeController.java
+============================================================
+package com.insfp.controller;
+
+import com.insfp.model.Groupe;
+import com.insfp.service.GroupeService;
+import com.insfp.service.ServiceException;
+
+import java.util.ArrayList;
+import java.util.List;
+
+public class GroupeController {
+
+    private final GroupeService groupeService = new GroupeService();
+
+    public String getAll() {
+        try {
+            List<String[]> records = new ArrayList<>();
+            for (Groupe groupe : groupeService.getAll()) {
+                records.add(toFields(groupe));
+            }
+            return ResponseFormatter.list("GROUPE_LIST", records);
+        } catch (ServiceException e) {
+            return ResponseFormatter.error(e.getCode(), e.getMessage());
+        }
+    }
+
+    public String getById(int id) {
+        try {
+            return ResponseFormatter.single(
+                    "GROUPE_FOUND", toFields(groupeService.getById(id)));
+        } catch (ServiceException e) {
+            return ResponseFormatter.error(e.getCode(), e.getMessage());
+        }
+    }
+
+    public String getBySection(int sectionId) {
+        try {
+            List<String[]> records = new ArrayList<>();
+            for (Groupe groupe : groupeService.getBySection(sectionId)) {
+                records.add(toFields(groupe));
+            }
+            return ResponseFormatter.list("GROUPE_LIST", records);
+        } catch (ServiceException e) {
+            return ResponseFormatter.error(e.getCode(), e.getMessage());
+        }
+    }
+
+    public String create(String nom, int sectionId) {
+        try {
+            Groupe groupe = groupeService.create(new Groupe(0, nom, sectionId));
+            return ResponseFormatter.successWithId("GROUPE_CREATED", groupe.getId());
+        } catch (ServiceException e) {
+            return ResponseFormatter.error(e.getCode(), e.getMessage());
+        }
+    }
+
+    public String update(int id, String nom, int sectionId) {
+        try {
+            groupeService.update(new Groupe(id, nom, sectionId));
+            return ResponseFormatter.successWithId("GROUPE_UPDATED", id);
+        } catch (ServiceException e) {
+            return ResponseFormatter.error(e.getCode(), e.getMessage());
+        }
+    }
+
+    public String delete(int id) {
+        try {
+            groupeService.delete(id);
+            return ResponseFormatter.successWithId("GROUPE_DELETED", id);
+        } catch (ServiceException e) {
+            return ResponseFormatter.error(e.getCode(), e.getMessage());
+        }
+    }
+
+    private String[] toFields(Groupe groupe) {
+        return new String[]{
+                String.valueOf(groupe.getId()),
+                groupe.getNom(),
+                String.valueOf(groupe.getSectionId())
+        };
+    }
+}
+
+
+============================================================
+FILE: main/java/com/insfp/controller/ResponseFormatter.java
+============================================================
+package com.insfp.controller;
+
+import java.util.List;
+
+public final class ResponseFormatter {
+
+    private static final String FIELD_SEPARATOR = "|";
+    private static final String RECORD_SEPARATOR = ";";
+    private static final String SUCCESS_PREFIX = "SUCCESS|";
+    private static final String ERROR_PREFIX = "ERROR|";
+
+    private ResponseFormatter() {
+    }
+
+    public static String success(String code) {
+        return SUCCESS_PREFIX + code;
+    }
+
+    public static String successWithId(String code, int id) {
+        return success(code) + FIELD_SEPARATOR + id;
+    }
+
+    public static String error(String code, String message) {
+        return ERROR_PREFIX + code + FIELD_SEPARATOR + escape(message);
+    }
+
+    public static String single(String code, String... fields) {
+        StringBuilder response = new StringBuilder(success(code));
+        appendFields(response, fields);
+        return response.toString();
+    }
+
+    public static String list(String code, List<String[]> records) {
+        StringBuilder response = new StringBuilder(success(code))
+                .append(FIELD_SEPARATOR)
+                .append(records.size());
+
+        if (!records.isEmpty()) {
+            response.append(FIELD_SEPARATOR);
+            for (int i = 0; i < records.size(); i++) {
+                if (i > 0) {
+                    response.append(RECORD_SEPARATOR);
+                }
+                String[] fields = records.get(i);
+                for (int j = 0; j < fields.length; j++) {
+                    if (j > 0) {
+                        response.append(FIELD_SEPARATOR);
+                    }
+                    response.append(escape(fields[j]));
+                }
+            }
+        }
+
+        return response.toString();
+    }
+
+    public static String escape(String value) {
+        if (value == null) {
+            return "";
+        }
+        return value
+                .replace("\\", "\\\\")
+                .replace("|", "\\|")
+                .replace(";", "\\;")
+                .replace("\r", "\\r")
+                .replace("\n", "\\n");
+    }
+
+    private static void appendFields(StringBuilder response, String... fields) {
+        for (int i = 0; i < fields.length; i++) {
+            response.append(FIELD_SEPARATOR).append(escape(fields[i]));
+        }
+    }
+}
+
+
+============================================================
+FILE: main/java/com/insfp/controller/SectionController.java
+============================================================
+package com.insfp.controller;
+
+import com.insfp.model.Section;
+import com.insfp.service.SectionService;
+import com.insfp.service.ServiceException;
+
+import java.util.ArrayList;
+import java.util.List;
+
+public class SectionController {
+
+    private final SectionService sectionService = new SectionService();
+
+    public String getAll() {
+        try {
+            List<String[]> records = new ArrayList<>();
+            for (Section section : sectionService.getAll()) {
+                records.add(toFields(section));
+            }
+            return ResponseFormatter.list("SECTION_LIST", records);
+        } catch (ServiceException e) {
+            return ResponseFormatter.error(e.getCode(), e.getMessage());
+        }
+    }
+
+    public String getById(int id) {
+        try {
+            return ResponseFormatter.single(
+                    "SECTION_FOUND", toFields(sectionService.getById(id)));
+        } catch (ServiceException e) {
+            return ResponseFormatter.error(e.getCode(), e.getMessage());
+        }
+    }
+
+    public String getBySpecialite(int specialiteId) {
+        try {
+            List<String[]> records = new ArrayList<>();
+            for (Section section : sectionService.getBySpecialite(specialiteId)) {
+                records.add(toFields(section));
+            }
+            return ResponseFormatter.list("SECTION_LIST", records);
+        } catch (ServiceException e) {
+            return ResponseFormatter.error(e.getCode(), e.getMessage());
+        }
+    }
+
+    public String create(int numero, int specialiteId) {
+        try {
+            Section section = sectionService.create(new Section(0, numero, specialiteId));
+            return ResponseFormatter.successWithId("SECTION_CREATED", section.getId());
+        } catch (ServiceException e) {
+            return ResponseFormatter.error(e.getCode(), e.getMessage());
+        }
+    }
+
+    public String update(int id, int numero, int specialiteId) {
+        try {
+            sectionService.update(new Section(id, numero, specialiteId));
+            return ResponseFormatter.successWithId("SECTION_UPDATED", id);
+        } catch (ServiceException e) {
+            return ResponseFormatter.error(e.getCode(), e.getMessage());
+        }
+    }
+
+    public String delete(int id) {
+        try {
+            sectionService.delete(id);
+            return ResponseFormatter.successWithId("SECTION_DELETED", id);
+        } catch (ServiceException e) {
+            return ResponseFormatter.error(e.getCode(), e.getMessage());
+        }
+    }
+
+    private String[] toFields(Section section) {
+        return new String[]{
+                String.valueOf(section.getId()),
+                String.valueOf(section.getNumero()),
+                String.valueOf(section.getSpecialiteId())
+        };
+    }
+}
+
+
+============================================================
+FILE: main/java/com/insfp/controller/SpecialiteController.java
+============================================================
+package com.insfp.controller;
+
+import com.insfp.model.Specialite;
+import com.insfp.service.ServiceException;
+import com.insfp.service.SpecialiteService;
+
+import java.util.ArrayList;
+import java.util.List;
+
+public class SpecialiteController {
+
+    private final SpecialiteService specialiteService = new SpecialiteService();
+
+    public String getAll() {
+        try {
+            List<String[]> records = new ArrayList<>();
+            for (Specialite specialite : specialiteService.getAll()) {
+                records.add(toFields(specialite));
+            }
+            return ResponseFormatter.list("SPECIALITE_LIST", records);
+        } catch (ServiceException e) {
+            return ResponseFormatter.error(e.getCode(), e.getMessage());
+        }
+    }
+
+    public String getById(int id) {
+        try {
+            return ResponseFormatter.single(
+                    "SPECIALITE_FOUND", toFields(specialiteService.getById(id)));
+        } catch (ServiceException e) {
+            return ResponseFormatter.error(e.getCode(), e.getMessage());
+        }
+    }
+
+    public String create(String nom, String code) {
+        try {
+            Specialite specialite = specialiteService.create(new Specialite(0, nom, code));
+            return ResponseFormatter.successWithId("SPECIALITE_CREATED", specialite.getId());
+        } catch (ServiceException e) {
+            return ResponseFormatter.error(e.getCode(), e.getMessage());
+        }
+    }
+
+    public String update(int id, String nom, String code) {
+        try {
+            specialiteService.update(new Specialite(id, nom, code));
+            return ResponseFormatter.successWithId("SPECIALITE_UPDATED", id);
+        } catch (ServiceException e) {
+            return ResponseFormatter.error(e.getCode(), e.getMessage());
+        }
+    }
+
+    public String delete(int id) {
+        try {
+            specialiteService.delete(id);
+            return ResponseFormatter.successWithId("SPECIALITE_DELETED", id);
+        } catch (ServiceException e) {
+            return ResponseFormatter.error(e.getCode(), e.getMessage());
+        }
+    }
+
+    private String[] toFields(Specialite specialite) {
+        return new String[]{
+                String.valueOf(specialite.getId()),
+                specialite.getNom(),
+                specialite.getCode()
+        };
+    }
+}
+
+
+============================================================
+FILE: main/java/com/insfp/controller/StagiaireController.java
+============================================================
+package com.insfp.controller;
+
+import com.insfp.model.Stagiaire;
+import com.insfp.service.ServiceException;
+import com.insfp.service.StagiaireService;
+
+import java.time.LocalDate;
+import java.time.format.DateTimeParseException;
+import java.util.ArrayList;
+import java.util.List;
+
+public class StagiaireController {
+
+    private final StagiaireService stagiaireService = new StagiaireService();
+
+    public String getAll() {
+        try {
+            List<String[]> records = new ArrayList<>();
+            for (Stagiaire stagiaire : stagiaireService.getAll()) {
+                records.add(toFields(stagiaire));
+            }
+            return ResponseFormatter.list("STAGIAIRE_LIST", records);
+        } catch (ServiceException e) {
+            return ResponseFormatter.error(e.getCode(), e.getMessage());
+        }
+    }
+
+    public String getById(int id) {
+        try {
+            return ResponseFormatter.single(
+                    "STAGIAIRE_FOUND", toFields(stagiaireService.getById(id)));
+        } catch (ServiceException e) {
+            return ResponseFormatter.error(e.getCode(), e.getMessage());
+        }
+    }
+
+    public String create(String nom, String prenom, String sexe, String dateNaissance,
+                         String adresse, String telephone, String email, int groupeId) {
+        LocalDate birthDate;
+        try {
+            birthDate = parseDate(dateNaissance);
+        } catch (DateTimeParseException e) {
+            return ResponseFormatter.error(
+                    "INVALID_DATE", "Birth date must use the yyyy-MM-dd format");
+        }
+
+        try {
+            Stagiaire stagiaire = new Stagiaire(
+                    0, nom, prenom, sexe, birthDate, adresse, telephone, email,
+                    LocalDate.now(), groupeId);
+
+            Stagiaire created = stagiaireService.create(stagiaire);
+            return ResponseFormatter.successWithId("STAGIAIRE_CREATED", created.getId());
+        } catch (ServiceException e) {
+            return ResponseFormatter.error(e.getCode(), e.getMessage());
+        }
+    }
+
+    public String update(int id, String nom, String prenom, String sexe, String dateNaissance,
+                         String adresse, String telephone, String email, int groupeId) {
+        LocalDate birthDate;
+        try {
+            birthDate = parseDate(dateNaissance);
+        } catch (DateTimeParseException e) {
+            return ResponseFormatter.error(
+                    "INVALID_DATE", "Birth date must use the yyyy-MM-dd format");
+        }
+
+        try {
+            Stagiaire stagiaire = stagiaireService.getById(id);
+            stagiaire.setNom(nom);
+            stagiaire.setPrenom(prenom);
+            stagiaire.setSexe(sexe);
+            stagiaire.setDateNaissance(birthDate);
+            stagiaire.setAdresse(adresse);
+            stagiaire.setTelephone(telephone);
+            stagiaire.setEmail(email);
+            stagiaire.setGroupeId(groupeId);
+
+            stagiaireService.update(stagiaire);
+            return ResponseFormatter.successWithId("STAGIAIRE_UPDATED", id);
+        } catch (ServiceException e) {
+            return ResponseFormatter.error(e.getCode(), e.getMessage());
+        }
+    }
+
+    public String delete(int id) {
+        try {
+            stagiaireService.delete(id);
+            return ResponseFormatter.successWithId("STAGIAIRE_DELETED", id);
+        } catch (ServiceException e) {
+            return ResponseFormatter.error(e.getCode(), e.getMessage());
+        }
+    }
+
+    private LocalDate parseDate(String value) {
+        if (value == null || value.trim().isEmpty()) {
+            return null;
+        }
+        return LocalDate.parse(value.trim());
+    }
+
+    private String[] toFields(Stagiaire stagiaire) {
+        return new String[]{
+                String.valueOf(stagiaire.getId()),
+                stagiaire.getNom(),
+                stagiaire.getPrenom(),
+                stagiaire.getSexe(),
+                toText(stagiaire.getDateNaissance()),
+                stagiaire.getAdresse(),
+                stagiaire.getTelephone(),
+                stagiaire.getEmail(),
+                toText(stagiaire.getDateInscription()),
+                String.valueOf(stagiaire.getGroupeId()),
+                stagiaire.getGroupeNom(),
+                String.valueOf(stagiaire.getSectionNumero()),
+                stagiaire.getSpecialiteNom(),
+                stagiaire.getSpecialiteCode()
+        };
+    }
+
+    private String toText(LocalDate date) {
+        return date == null ? null : date.toString();
+    }
+}
+
+
+============================================================
+FILE: main/java/com/insfp/model/Groupe.java
+============================================================
+package com.insfp.model;
+
+public class Groupe {
+
+    private int id;
+    private String nom;
+    private int sectionId;
+
+    public Groupe() {
+    }
+
+    public Groupe(int id, String nom, int sectionId) {
+        this.id = id;
+        this.nom = nom;
+        this.sectionId = sectionId;
+    }
+
+    public int getId() {
+        return id;
+    }
+
+    public void setId(int id) {
+        this.id = id;
+    }
+
+    public String getNom() {
+        return nom;
+    }
+
+    public void setNom(String nom) {
+        this.nom = nom;
+    }
+
+    public int getSectionId() {
+        return sectionId;
+    }
+
+    public void setSectionId(int sectionId) {
+        this.sectionId = sectionId;
+    }
+}
+
+
+============================================================
+FILE: main/java/com/insfp/model/Section.java
+============================================================
+package com.insfp.model;
+
+public class Section {
+
+    private int id;
+    private int numero;
+    private int specialiteId;
+
+    public Section() {
+    }
+
+    public Section(int id, int numero, int specialiteId) {
+        this.id = id;
+        this.numero = numero;
+        this.specialiteId = specialiteId;
+    }
+
+    public int getId() {
+        return id;
+    }
+
+    public void setId(int id) {
+        this.id = id;
+    }
+
+    public int getNumero() {
+        return numero;
+    }
+
+    public void setNumero(int numero) {
+        this.numero = numero;
+    }
+
+    public int getSpecialiteId() {
+        return specialiteId;
+    }
+
+    public void setSpecialiteId(int specialiteId) {
+        this.specialiteId = specialiteId;
+    }
+}
+
+
+============================================================
+FILE: main/java/com/insfp/model/Specialite.java
+============================================================
+package com.insfp.model;
+
+public class Specialite {
+
+    private int id;
+    private String nom;
+    private String code;
+
+    public Specialite() {
+    }
+
+    public Specialite(int id, String nom, String code) {
+        this.id = id;
+        this.nom = nom;
+        this.code = code;
+    }
+
+    public int getId() {
+        return id;
+    }
+
+    public void setId(int id) {
+        this.id = id;
+    }
+
+    public String getNom() {
+        return nom;
+    }
+
+    public void setNom(String nom) {
+        this.nom = nom;
+    }
+
+    public String getCode() {
+        return code;
+    }
+
+    public void setCode(String code) {
+        this.code = code;
+    }
+}
+
+
+============================================================
+FILE: main/java/com/insfp/model/Stagiaire.java
+============================================================
+package com.insfp.model;
+
+import java.time.LocalDate;
+
+public class Stagiaire {
+
+    private int id;
+    private String nom;
+    private String prenom;
+    private String sexe;
+    private LocalDate dateNaissance;
+    private String adresse;
+    private String telephone;
+    private String email;
+    private LocalDate dateInscription;
+    private int groupeId;
+
+    private String groupeNom;
+    private int sectionNumero;
+    private String specialiteNom;
+    private String specialiteCode;
+
+    public Stagiaire() {
+    }
+
+    public Stagiaire(int id, String nom, String prenom, String sexe,
+                     LocalDate dateNaissance, String adresse, String telephone,
+                     String email, LocalDate dateInscription, int groupeId) {
+        this.id = id;
+        this.nom = nom;
+        this.prenom = prenom;
+        this.sexe = sexe;
+        this.dateNaissance = dateNaissance;
+        this.adresse = adresse;
+        this.telephone = telephone;
+        this.email = email;
+        this.dateInscription = dateInscription;
+        this.groupeId = groupeId;
+    }
+
+    public int getId() {
+        return id;
+    }
+
+    public void setId(int id) {
+        this.id = id;
+    }
+
+    public String getNom() {
+        return nom;
+    }
+
+    public void setNom(String nom) {
+        this.nom = nom;
+    }
+
+    public String getPrenom() {
+        return prenom;
+    }
+
+    public void setPrenom(String prenom) {
+        this.prenom = prenom;
+    }
+
+    public String getSexe() {
+        return sexe;
+    }
+
+    public void setSexe(String sexe) {
+        this.sexe = sexe;
+    }
+
+    public LocalDate getDateNaissance() {
+        return dateNaissance;
+    }
+
+    public void setDateNaissance(LocalDate dateNaissance) {
+        this.dateNaissance = dateNaissance;
+    }
+
+    public String getAdresse() {
+        return adresse;
+    }
+
+    public void setAdresse(String adresse) {
+        this.adresse = adresse;
+    }
+
+    public String getTelephone() {
+        return telephone;
+    }
+
+    public void setTelephone(String telephone) {
+        this.telephone = telephone;
+    }
+
+    public String getEmail() {
+        return email;
+    }
+
+    public void setEmail(String email) {
+        this.email = email;
+    }
+
+    public LocalDate getDateInscription() {
+        return dateInscription;
+    }
+
+    public void setDateInscription(LocalDate dateInscription) {
+        this.dateInscription = dateInscription;
+    }
+
+    public int getGroupeId() {
+        return groupeId;
+    }
+
+    public void setGroupeId(int groupeId) {
+        this.groupeId = groupeId;
+    }
+
+    public String getGroupeNom() {
+        return groupeNom;
+    }
+
+    public void setGroupeNom(String groupeNom) {
+        this.groupeNom = groupeNom;
+    }
+
+    public int getSectionNumero() {
+        return sectionNumero;
+    }
+
+    public void setSectionNumero(int sectionNumero) {
+        this.sectionNumero = sectionNumero;
+    }
+
+    public String getSpecialiteNom() {
+        return specialiteNom;
+    }
+
+    public void setSpecialiteNom(String specialiteNom) {
+        this.specialiteNom = specialiteNom;
+    }
+
+    public String getSpecialiteCode() {
+        return specialiteCode;
+    }
+
+    public void setSpecialiteCode(String specialiteCode) {
+        this.specialiteCode = specialiteCode;
+    }
+}
+
+
+============================================================
+FILE: main/java/com/insfp/network/ClientHandler.java
+============================================================
+package com.insfp.network;
+
+import com.insfp.controller.ResponseFormatter;
+
+import java.io.BufferedReader;
+import java.io.BufferedWriter;
+import java.io.IOException;
+import java.io.InputStreamReader;
+import java.io.OutputStreamWriter;
+import java.net.Socket;
+import java.net.SocketException;
+import java.nio.charset.StandardCharsets;
+import java.util.logging.Level;
+import java.util.logging.Logger;
+
+public class ClientHandler implements Runnable {
+
+    private static final Logger LOGGER = Logger.getLogger(ClientHandler.class.getName());
+    private static final int MAX_REQUEST_LENGTH = 8192;
+
+    private final Socket socket;
+    private final RequestDispatcher dispatcher;
+
+    public ClientHandler(Socket socket, RequestDispatcher dispatcher) {
+        this.socket = socket;
+        this.dispatcher = dispatcher;
+    }
+
+    @Override
+    public void run() {
+        String remote = String.valueOf(socket.getRemoteSocketAddress());
+
+        try (Socket client = socket;
+             BufferedReader reader = new BufferedReader(
+                     new InputStreamReader(client.getInputStream(), StandardCharsets.UTF_8));
+             BufferedWriter writer = new BufferedWriter(
+                     new OutputStreamWriter(client.getOutputStream(), StandardCharsets.UTF_8))) {
+
+            String request;
+            while ((request = reader.readLine()) != null) {
+                String response = process(request);
+                writer.write(response);
+                writer.newLine();
+                writer.flush();
+            }
+        } catch (SocketException e) {
+            LOGGER.info("Client disconnected: " + remote);
+        } catch (IOException e) {
+            LOGGER.log(Level.WARNING, "Connection error with client " + remote, e);
+        } finally {
+            LOGGER.info("Client handler finished: " + remote);
+        }
+    }
+
+    private String process(String request) {
+        if (request.length() > MAX_REQUEST_LENGTH) {
+            return ResponseFormatter.error(
+                    "REQUEST_TOO_LONG",
+                    "Request exceeds " + MAX_REQUEST_LENGTH + " characters");
+        }
+
+        try {
+            return dispatcher.dispatch(request);
+        } catch (RuntimeException e) {
+            LOGGER.log(Level.SEVERE, "Unexpected error while handling request", e);
+            return ResponseFormatter.error(
+                    "INTERNAL_ERROR", "Unexpected server error");
+        }
+    }
+}
+
+
+============================================================
+FILE: main/java/com/insfp/network/RequestDispatcher.java
+============================================================
+package com.insfp.network;
+
+import com.insfp.controller.GroupeController;
+import com.insfp.controller.ResponseFormatter;
+import com.insfp.controller.SectionController;
+import com.insfp.controller.SpecialiteController;
+import com.insfp.controller.StagiaireController;
+
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.List;
+import java.util.Locale;
+import java.util.logging.Level;
+import java.util.logging.Logger;
+
+public class RequestDispatcher {
+
+    private static final Logger LOGGER = Logger.getLogger(RequestDispatcher.class.getName());
+
+    private final SpecialiteController specialiteController = new SpecialiteController();
+    private final SectionController sectionController = new SectionController();
+    private final GroupeController groupeController = new GroupeController();
+    private final StagiaireController stagiaireController = new StagiaireController();
+
+    public String dispatch(String requestLine) {
+        if (requestLine == null || requestLine.trim().isEmpty()) {
+            return ResponseFormatter.error("MALFORMED_REQUEST", "Request must not be empty");
+        }
+
+        String[] parts = split(requestLine);
+
+        if (parts.length < 2) {
+            return ResponseFormatter.error(
+                    "MALFORMED_REQUEST",
+                    "Request must contain an entity and an action");
+        }
+
+        String entity = parts[0].trim().toUpperCase(Locale.ROOT);
+        String action = parts[1].trim().toUpperCase(Locale.ROOT);
+
+        if (entity.isEmpty() || action.isEmpty()) {
+            return ResponseFormatter.error(
+                    "MALFORMED_REQUEST",
+                    "Entity and action must not be empty");
+        }
+
+        String[] parameters = Arrays.copyOfRange(parts, 2, parts.length);
+
+        try {
+            return switch (entity) {
+                case "SPECIALITE" -> dispatchSpecialite(action, parameters);
+                case "SECTION" -> dispatchSection(action, parameters);
+                case "GROUPE" -> dispatchGroupe(action, parameters);
+                case "STAGIAIRE" -> dispatchStagiaire(action, parameters);
+                default -> ResponseFormatter.error(
+                        "UNKNOWN_ENTITY", "Unknown entity: " + entity);
+            };
+        } catch (NumberFormatException e) {
+            return ResponseFormatter.error(
+                    "INVALID_PARAMETER", "Numeric parameter is invalid");
+        } catch (RuntimeException e) {
+            LOGGER.log(Level.SEVERE, "Unexpected error while processing request", e);
+            return ResponseFormatter.error(
+                    "INTERNAL_ERROR", "Unexpected server error");
+        }
+    }
+
+    private String dispatchSpecialite(String action, String[] params) {
+        return switch (action) {
+            case "GET_ALL" -> params.length == 0
+                    ? specialiteController.getAll()
+                    : parameterCount("SPECIALITE", action, 0);
+            case "GET_BY_ID" -> params.length == 1
+                    ? specialiteController.getById(parseInt(params[0]))
+                    : parameterCount("SPECIALITE", action, 1);
+            case "CREATE" -> params.length == 2
+                    ? specialiteController.create(params[0], params[1])
+                    : parameterCount("SPECIALITE", action, 2);
+            case "UPDATE" -> params.length == 3
+                    ? specialiteController.update(
+                            parseInt(params[0]), params[1], params[2])
+                    : parameterCount("SPECIALITE", action, 3);
+            case "DELETE" -> params.length == 1
+                    ? specialiteController.delete(parseInt(params[0]))
+                    : parameterCount("SPECIALITE", action, 1);
+            default -> unknownAction("SPECIALITE", action);
+        };
+    }
+
+    private String dispatchSection(String action, String[] params) {
+        return switch (action) {
+            case "GET_ALL" -> params.length == 0
+                    ? sectionController.getAll()
+                    : parameterCount("SECTION", action, 0);
+            case "GET_BY_ID" -> params.length == 1
+                    ? sectionController.getById(parseInt(params[0]))
+                    : parameterCount("SECTION", action, 1);
+            case "GET_BY_SPECIALITE" -> params.length == 1
+                    ? sectionController.getBySpecialite(parseInt(params[0]))
+                    : parameterCount("SECTION", action, 1);
+            case "CREATE" -> params.length == 2
+                    ? sectionController.create(
+                            parseInt(params[0]), parseInt(params[1]))
+                    : parameterCount("SECTION", action, 2);
+            case "UPDATE" -> params.length == 3
+                    ? sectionController.update(
+                            parseInt(params[0]), parseInt(params[1]), parseInt(params[2]))
+                    : parameterCount("SECTION", action, 3);
+            case "DELETE" -> params.length == 1
+                    ? sectionController.delete(parseInt(params[0]))
+                    : parameterCount("SECTION", action, 1);
+            default -> unknownAction("SECTION", action);
+        };
+    }
+
+    private String dispatchGroupe(String action, String[] params) {
+        return switch (action) {
+            case "GET_ALL" -> params.length == 0
+                    ? groupeController.getAll()
+                    : parameterCount("GROUPE", action, 0);
+            case "GET_BY_ID" -> params.length == 1
+                    ? groupeController.getById(parseInt(params[0]))
+                    : parameterCount("GROUPE", action, 1);
+            case "GET_BY_SECTION" -> params.length == 1
+                    ? groupeController.getBySection(parseInt(params[0]))
+                    : parameterCount("GROUPE", action, 1);
+            case "CREATE" -> params.length == 2
+                    ? groupeController.create(params[0], parseInt(params[1]))
+                    : parameterCount("GROUPE", action, 2);
+            case "UPDATE" -> params.length == 3
+                    ? groupeController.update(
+                            parseInt(params[0]), params[1], parseInt(params[2]))
+                    : parameterCount("GROUPE", action, 3);
+            case "DELETE" -> params.length == 1
+                    ? groupeController.delete(parseInt(params[0]))
+                    : parameterCount("GROUPE", action, 1);
+            default -> unknownAction("GROUPE", action);
+        };
+    }
+
+    private String dispatchStagiaire(String action, String[] params) {
+        return switch (action) {
+            case "GET_ALL" -> params.length == 0
+                    ? stagiaireController.getAll()
+                    : parameterCount("STAGIAIRE", action, 0);
+            case "GET_BY_ID" -> params.length == 1
+                    ? stagiaireController.getById(parseInt(params[0]))
+                    : parameterCount("STAGIAIRE", action, 1);
+            case "CREATE" -> params.length == 8
+                    ? stagiaireController.create(
+                            params[0], params[1], params[2], params[3],
+                            params[4], params[5], params[6], parseInt(params[7]))
+                    : parameterCount("STAGIAIRE", action, 8);
+            case "UPDATE" -> params.length == 9
+                    ? stagiaireController.update(
+                            parseInt(params[0]), params[1], params[2], params[3],
+                            params[4], params[5], params[6], params[7],
+                            parseInt(params[8]))
+                    : parameterCount("STAGIAIRE", action, 9);
+            case "DELETE" -> params.length == 1
+                    ? stagiaireController.delete(parseInt(params[0]))
+                    : parameterCount("STAGIAIRE", action, 1);
+            default -> unknownAction("STAGIAIRE", action);
+        };
+    }
+
+    private int parseInt(String value) {
+        return Integer.parseInt(value.trim());
+    }
+
+    private String parameterCount(String entity, String action, int expected) {
+        return ResponseFormatter.error(
+                "INVALID_PARAMETER",
+                entity + " " + action + " expects " + expected + " parameter(s)");
+    }
+
+    private String unknownAction(String entity, String action) {
+        return ResponseFormatter.error(
+                "UNKNOWN_ACTION", "Unknown action for " + entity + ": " + action);
+    }
+
+    private String[] split(String line) {
+        List<String> tokens = new ArrayList<>();
+        StringBuilder current = new StringBuilder();
+        boolean escaping = false;
+
+        for (int i = 0; i < line.length(); i++) {
+            char c = line.charAt(i);
+
+            if (escaping) {
+                switch (c) {
+                    case '|' -> current.append('|');
+                    case ';' -> current.append(';');
+                    case 'n' -> current.append('\n');
+                    case 'r' -> current.append('\r');
+                    case '\\' -> current.append('\\');
+                    default -> current.append('\\').append(c);
+                }
+                escaping = false;
+            } else if (c == '\\') {
+                escaping = true;
+            } else if (c == '|') {
+                tokens.add(current.toString());
+                current.setLength(0);
+            } else {
+                current.append(c);
+            }
+        }
+
+        if (escaping) {
+            current.append('\\');
+        }
+
+        tokens.add(current.toString());
+        return tokens.toArray(new String[0]);
+    }
+}
+
+
+============================================================
+FILE: main/java/com/insfp/network/TCPServer.java
+============================================================
+package com.insfp.network;
+
+import com.insfp.config.ServerConfig;
+
+import java.io.IOException;
+import java.net.InetAddress;
+import java.net.InetSocketAddress;
+import java.net.ServerSocket;
+import java.net.Socket;
+import java.net.SocketException;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.logging.Level;
+import java.util.logging.Logger;
+
+public class TCPServer {
+
+    private static final Logger LOGGER = Logger.getLogger(TCPServer.class.getName());
+
+    private final String host;
+    private final int port;
+    private final int threads;
+    private final RequestDispatcher dispatcher;
+    private final ExecutorService executor;
+    private final AtomicBoolean stopped = new AtomicBoolean(false);
+
+    private volatile ServerSocket serverSocket;
+
+    public TCPServer() {
+        this(ServerConfig.getHost(), ServerConfig.getPort(), ServerConfig.getThreads());
+    }
+
+    public TCPServer(String host, int port, int threads) {
+        this.host = host;
+        this.port = port;
+        this.threads = threads;
+        this.dispatcher = new RequestDispatcher();
+        this.executor = Executors.newFixedThreadPool(threads);
+    }
+
+    public void start() throws IOException {
+        serverSocket = new ServerSocket();
+        serverSocket.setReuseAddress(true);
+
+        try {
+            serverSocket.bind(new InetSocketAddress(InetAddress.getByName(host), port));
+        } catch (IOException e) {
+            stop();
+            throw e;
+        }
+
+        LOGGER.info("INSFP TCP server listening on " + host + ":" + port
+                + " with " + threads + " worker threads");
+
+        try {
+            while (!serverSocket.isClosed()) {
+                try {
+                    Socket clientSocket = serverSocket.accept();
+                    LOGGER.info("Client connected: " + clientSocket.getRemoteSocketAddress());
+                    executor.execute(new ClientHandler(clientSocket, dispatcher));
+                } catch (SocketException e) {
+                    if (serverSocket.isClosed()) {
+                        break;
+                    }
+                    throw e;
+                }
+            }
+        } finally {
+            stop();
+        }
+    }
+
+    public void stop() {
+        if (!stopped.compareAndSet(false, true)) {
+            return;
+        }
+
+        ServerSocket current = serverSocket;
+        if (current != null && !current.isClosed()) {
+            try {
+                current.close();
+            } catch (IOException e) {
+                LOGGER.log(Level.WARNING, "Error while closing server socket", e);
+            }
+        }
+
+        if (!executor.isShutdown()) {
+            executor.shutdownNow();
+        }
+
+        LOGGER.info("INSFP TCP server stopped");
+    }
+}
+
+
+============================================================
+FILE: main/java/com/insfp/repository/GroupeRepository.java
+============================================================
+package com.insfp.repository;
+
+import com.insfp.config.DatabaseConfig;
+import com.insfp.model.Groupe;
+
+import java.sql.Connection;
+import java.sql.PreparedStatement;
+import java.sql.ResultSet;
+import java.sql.SQLException;
+import java.sql.Statement;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Optional;
+
+public class GroupeRepository {
+
+    private static final String SELECT_ALL =
+            "SELECT id, nom, section_id FROM groupes ORDER BY id";
+
+    private static final String SELECT_BY_ID =
+            "SELECT id, nom, section_id FROM groupes WHERE id = ?";
+
+    private static final String SELECT_BY_SECTION =
+            "SELECT id, nom, section_id FROM groupes WHERE section_id = ? ORDER BY nom";
+
+    private static final String INSERT =
+            "INSERT INTO groupes (nom, section_id) VALUES (?, ?)";
+
+    private static final String UPDATE =
+            "UPDATE groupes SET nom = ?, section_id = ? WHERE id = ?";
+
+    private static final String DELETE =
+            "DELETE FROM groupes WHERE id = ?";
+
+    private static final String COUNT_BY_NOM_AND_SECTION =
+            "SELECT COUNT(*) FROM groupes WHERE nom = ? AND section_id = ? AND id <> ?";
+
+    private static final String COUNT_BY_SECTION =
+            "SELECT COUNT(*) FROM groupes WHERE section_id = ?";
+
+    public List<Groupe> findAll() throws SQLException {
+        List<Groupe> groupes = new ArrayList<>();
+
+        try (Connection connection = DatabaseConfig.getConnection();
+             PreparedStatement statement = connection.prepareStatement(SELECT_ALL);
+             ResultSet resultSet = statement.executeQuery()) {
+
+            while (resultSet.next()) {
+                groupes.add(map(resultSet));
+            }
+        }
+
+        return groupes;
+    }
+
+    public Optional<Groupe> findById(int id) throws SQLException {
+        try (Connection connection = DatabaseConfig.getConnection();
+             PreparedStatement statement = connection.prepareStatement(SELECT_BY_ID)) {
+
+            statement.setInt(1, id);
+
+            try (ResultSet resultSet = statement.executeQuery()) {
+                if (resultSet.next()) {
+                    return Optional.of(map(resultSet));
+                }
+                return Optional.empty();
+            }
+        }
+    }
+
+    public List<Groupe> findBySectionId(int sectionId) throws SQLException {
+        List<Groupe> groupes = new ArrayList<>();
+
+        try (Connection connection = DatabaseConfig.getConnection();
+             PreparedStatement statement = connection.prepareStatement(SELECT_BY_SECTION)) {
+
+            statement.setInt(1, sectionId);
+
+            try (ResultSet resultSet = statement.executeQuery()) {
+                while (resultSet.next()) {
+                    groupes.add(map(resultSet));
+                }
+            }
+        }
+
+        return groupes;
+    }
+
+    public int create(Groupe groupe) throws SQLException {
+        try (Connection connection = DatabaseConfig.getConnection();
+             PreparedStatement statement = connection.prepareStatement(
+                     INSERT, Statement.RETURN_GENERATED_KEYS)) {
+
+            statement.setString(1, groupe.getNom());
+            statement.setInt(2, groupe.getSectionId());
+            statement.executeUpdate();
+
+            try (ResultSet generatedKeys = statement.getGeneratedKeys()) {
+                if (generatedKeys.next()) {
+                    return generatedKeys.getInt(1);
+                }
+                throw new SQLException("Creating groupe failed: no generated ID returned");
+            }
+        }
+    }
+
+    public boolean update(Groupe groupe) throws SQLException {
+        try (Connection connection = DatabaseConfig.getConnection();
+             PreparedStatement statement = connection.prepareStatement(UPDATE)) {
+
+            statement.setString(1, groupe.getNom());
+            statement.setInt(2, groupe.getSectionId());
+            statement.setInt(3, groupe.getId());
+
+            return statement.executeUpdate() > 0;
+        }
+    }
+
+    public boolean deleteById(int id) throws SQLException {
+        try (Connection connection = DatabaseConfig.getConnection();
+             PreparedStatement statement = connection.prepareStatement(DELETE)) {
+
+            statement.setInt(1, id);
+            return statement.executeUpdate() > 0;
+        }
+    }
+
+    public boolean existsByNomAndSection(
+            String nom, int sectionId, int excludedId) throws SQLException {
+
+        try (Connection connection = DatabaseConfig.getConnection();
+             PreparedStatement statement = connection.prepareStatement(
+                     COUNT_BY_NOM_AND_SECTION)) {
+
+            statement.setString(1, nom);
+            statement.setInt(2, sectionId);
+            statement.setInt(3, excludedId);
+
+            try (ResultSet resultSet = statement.executeQuery()) {
+                return resultSet.next() && resultSet.getInt(1) > 0;
+            }
+        }
+    }
+
+    public boolean existsBySectionId(int sectionId) throws SQLException {
+        try (Connection connection = DatabaseConfig.getConnection();
+             PreparedStatement statement = connection.prepareStatement(COUNT_BY_SECTION)) {
+
+            statement.setInt(1, sectionId);
+
+            try (ResultSet resultSet = statement.executeQuery()) {
+                return resultSet.next() && resultSet.getInt(1) > 0;
+            }
+        }
+    }
+
+    private Groupe map(ResultSet resultSet) throws SQLException {
+        return new Groupe(
+                resultSet.getInt("id"),
+                resultSet.getString("nom"),
+                resultSet.getInt("section_id")
+        );
+    }
+}
+
+
+============================================================
+FILE: main/java/com/insfp/repository/SectionRepository.java
+============================================================
+package com.insfp.repository;
+
+import com.insfp.config.DatabaseConfig;
+import com.insfp.model.Section;
+
+import java.sql.Connection;
+import java.sql.PreparedStatement;
+import java.sql.ResultSet;
+import java.sql.SQLException;
+import java.sql.Statement;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Optional;
+
+public class SectionRepository {
+
+    private static final String SELECT_ALL =
+            "SELECT id, numero, specialite_id FROM sections ORDER BY id";
+
+    private static final String SELECT_BY_ID =
+            "SELECT id, numero, specialite_id FROM sections WHERE id = ?";
+
+    private static final String SELECT_BY_SPECIALITE =
+            "SELECT id, numero, specialite_id FROM sections WHERE specialite_id = ? ORDER BY numero";
+
+    private static final String INSERT =
+            "INSERT INTO sections (numero, specialite_id) VALUES (?, ?)";
+
+    private static final String UPDATE =
+            "UPDATE sections SET numero = ?, specialite_id = ? WHERE id = ?";
+
+    private static final String DELETE =
+            "DELETE FROM sections WHERE id = ?";
+
+    private static final String COUNT_BY_NUMERO_AND_SPECIALITE =
+            "SELECT COUNT(*) FROM sections WHERE numero = ? AND specialite_id = ? AND id <> ?";
+
+    private static final String COUNT_BY_SPECIALITE =
+            "SELECT COUNT(*) FROM sections WHERE specialite_id = ?";
+
+    public List<Section> findAll() throws SQLException {
+        List<Section> sections = new ArrayList<>();
+
+        try (Connection connection = DatabaseConfig.getConnection();
+             PreparedStatement statement = connection.prepareStatement(SELECT_ALL);
+             ResultSet resultSet = statement.executeQuery()) {
+
+            while (resultSet.next()) {
+                sections.add(map(resultSet));
+            }
+        }
+
+        return sections;
+    }
+
+    public Optional<Section> findById(int id) throws SQLException {
+        try (Connection connection = DatabaseConfig.getConnection();
+             PreparedStatement statement = connection.prepareStatement(SELECT_BY_ID)) {
+
+            statement.setInt(1, id);
+
+            try (ResultSet resultSet = statement.executeQuery()) {
+                if (resultSet.next()) {
+                    return Optional.of(map(resultSet));
+                }
+                return Optional.empty();
+            }
+        }
+    }
+
+    public List<Section> findBySpecialiteId(int specialiteId) throws SQLException {
+        List<Section> sections = new ArrayList<>();
+
+        try (Connection connection = DatabaseConfig.getConnection();
+             PreparedStatement statement = connection.prepareStatement(SELECT_BY_SPECIALITE)) {
+
+            statement.setInt(1, specialiteId);
+
+            try (ResultSet resultSet = statement.executeQuery()) {
+                while (resultSet.next()) {
+                    sections.add(map(resultSet));
+                }
+            }
+        }
+
+        return sections;
+    }
+
+    public int create(Section section) throws SQLException {
+        try (Connection connection = DatabaseConfig.getConnection();
+             PreparedStatement statement = connection.prepareStatement(
+                     INSERT, Statement.RETURN_GENERATED_KEYS)) {
+
+            statement.setInt(1, section.getNumero());
+            statement.setInt(2, section.getSpecialiteId());
+            statement.executeUpdate();
+
+            try (ResultSet generatedKeys = statement.getGeneratedKeys()) {
+                if (generatedKeys.next()) {
+                    return generatedKeys.getInt(1);
+                }
+                throw new SQLException("Creating section failed: no generated ID returned");
+            }
+        }
+    }
+
+    public boolean update(Section section) throws SQLException {
+        try (Connection connection = DatabaseConfig.getConnection();
+             PreparedStatement statement = connection.prepareStatement(UPDATE)) {
+
+            statement.setInt(1, section.getNumero());
+            statement.setInt(2, section.getSpecialiteId());
+            statement.setInt(3, section.getId());
+
+            return statement.executeUpdate() > 0;
+        }
+    }
+
+    public boolean deleteById(int id) throws SQLException {
+        try (Connection connection = DatabaseConfig.getConnection();
+             PreparedStatement statement = connection.prepareStatement(DELETE)) {
+
+            statement.setInt(1, id);
+            return statement.executeUpdate() > 0;
+        }
+    }
+
+    public boolean existsByNumeroAndSpecialite(
+            int numero, int specialiteId, int excludedId) throws SQLException {
+
+        try (Connection connection = DatabaseConfig.getConnection();
+             PreparedStatement statement = connection.prepareStatement(
+                     COUNT_BY_NUMERO_AND_SPECIALITE)) {
+
+            statement.setInt(1, numero);
+            statement.setInt(2, specialiteId);
+            statement.setInt(3, excludedId);
+
+            try (ResultSet resultSet = statement.executeQuery()) {
+                return resultSet.next() && resultSet.getInt(1) > 0;
+            }
+        }
+    }
+
+    public boolean existsBySpecialiteId(int specialiteId) throws SQLException {
+        try (Connection connection = DatabaseConfig.getConnection();
+             PreparedStatement statement = connection.prepareStatement(COUNT_BY_SPECIALITE)) {
+
+            statement.setInt(1, specialiteId);
+
+            try (ResultSet resultSet = statement.executeQuery()) {
+                return resultSet.next() && resultSet.getInt(1) > 0;
+            }
+        }
+    }
+
+    private Section map(ResultSet resultSet) throws SQLException {
+        return new Section(
+                resultSet.getInt("id"),
+                resultSet.getInt("numero"),
+                resultSet.getInt("specialite_id")
+        );
+    }
+}
+
+
+============================================================
+FILE: main/java/com/insfp/repository/SpecialiteRepository.java
+============================================================
+package com.insfp.repository;
+
+import com.insfp.config.DatabaseConfig;
+import com.insfp.model.Specialite;
+
+import java.sql.Connection;
+import java.sql.PreparedStatement;
+import java.sql.ResultSet;
+import java.sql.SQLException;
+import java.sql.Statement;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Optional;
+
+public class SpecialiteRepository {
+
+    private static final String SELECT_ALL =
+            "SELECT id, nom, code FROM specialites ORDER BY id";
+
+    private static final String SELECT_BY_ID =
+            "SELECT id, nom, code FROM specialites WHERE id = ?";
+
+    private static final String INSERT =
+            "INSERT INTO specialites (nom, code) VALUES (?, ?)";
+
+    private static final String UPDATE =
+            "UPDATE specialites SET nom = ?, code = ? WHERE id = ?";
+
+    private static final String DELETE =
+            "DELETE FROM specialites WHERE id = ?";
+
+    private static final String COUNT_BY_NOM =
+            "SELECT COUNT(*) FROM specialites WHERE nom = ? AND id <> ?";
+
+    private static final String COUNT_BY_CODE =
+            "SELECT COUNT(*) FROM specialites WHERE code = ? AND id <> ?";
+
+    public List<Specialite> findAll() throws SQLException {
+        List<Specialite> specialites = new ArrayList<>();
+
+        try (Connection connection = DatabaseConfig.getConnection();
+             PreparedStatement statement = connection.prepareStatement(SELECT_ALL);
+             ResultSet resultSet = statement.executeQuery()) {
+
+            while (resultSet.next()) {
+                specialites.add(map(resultSet));
+            }
+        }
+
+        return specialites;
+    }
+
+    public Optional<Specialite> findById(int id) throws SQLException {
+        try (Connection connection = DatabaseConfig.getConnection();
+             PreparedStatement statement = connection.prepareStatement(SELECT_BY_ID)) {
+
+            statement.setInt(1, id);
+
+            try (ResultSet resultSet = statement.executeQuery()) {
+                if (resultSet.next()) {
+                    return Optional.of(map(resultSet));
+                }
+                return Optional.empty();
+            }
+        }
+    }
+
+    public int create(Specialite specialite) throws SQLException {
+        try (Connection connection = DatabaseConfig.getConnection();
+             PreparedStatement statement = connection.prepareStatement(
+                     INSERT, Statement.RETURN_GENERATED_KEYS)) {
+
+            statement.setString(1, specialite.getNom());
+            statement.setString(2, specialite.getCode());
+            statement.executeUpdate();
+
+            try (ResultSet generatedKeys = statement.getGeneratedKeys()) {
+                if (generatedKeys.next()) {
+                    return generatedKeys.getInt(1);
+                }
+                throw new SQLException("Creating specialite failed: no generated ID returned");
+            }
+        }
+    }
+
+    public boolean update(Specialite specialite) throws SQLException {
+        try (Connection connection = DatabaseConfig.getConnection();
+             PreparedStatement statement = connection.prepareStatement(UPDATE)) {
+
+            statement.setString(1, specialite.getNom());
+            statement.setString(2, specialite.getCode());
+            statement.setInt(3, specialite.getId());
+
+            return statement.executeUpdate() > 0;
+        }
+    }
+
+    public boolean deleteById(int id) throws SQLException {
+        try (Connection connection = DatabaseConfig.getConnection();
+             PreparedStatement statement = connection.prepareStatement(DELETE)) {
+
+            statement.setInt(1, id);
+            return statement.executeUpdate() > 0;
+        }
+    }
+
+    public boolean existsByNom(String nom, int excludedId) throws SQLException {
+        return exists(COUNT_BY_NOM, nom, excludedId);
+    }
+
+    public boolean existsByCode(String code, int excludedId) throws SQLException {
+        return exists(COUNT_BY_CODE, code, excludedId);
+    }
+
+    private boolean exists(String sql, String value, int excludedId) throws SQLException {
+        try (Connection connection = DatabaseConfig.getConnection();
+             PreparedStatement statement = connection.prepareStatement(sql)) {
+
+            statement.setString(1, value);
+            statement.setInt(2, excludedId);
+
+            try (ResultSet resultSet = statement.executeQuery()) {
+                return resultSet.next() && resultSet.getInt(1) > 0;
+            }
+        }
+    }
+
+    private Specialite map(ResultSet resultSet) throws SQLException {
+        return new Specialite(
+                resultSet.getInt("id"),
+                resultSet.getString("nom"),
+                resultSet.getString("code")
+        );
+    }
+}
+
+
+============================================================
+FILE: main/java/com/insfp/repository/StagiaireRepository.java
+============================================================
+package com.insfp.repository;
+
+import com.insfp.config.DatabaseConfig;
+import com.insfp.model.Stagiaire;
+
+import java.sql.Connection;
+import java.sql.Date;
+import java.sql.PreparedStatement;
+import java.sql.ResultSet;
+import java.sql.SQLException;
+import java.sql.Statement;
+import java.sql.Types;
+import java.time.LocalDate;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Optional;
+
+public class StagiaireRepository {
+
+    private static final String SELECT_BASE =
+            "SELECT st.id, st.nom, st.prenom, st.sexe, st.date_naissance, " +
+            "st.adresse, st.telephone, st.email, st.date_inscription, st.groupe_id, " +
+            "g.nom AS groupe_nom, s.numero AS section_numero, " +
+            "sp.nom AS specialite_nom, sp.code AS specialite_code " +
+            "FROM stagiaires st " +
+            "JOIN groupes g ON g.id = st.groupe_id " +
+            "JOIN sections s ON s.id = g.section_id " +
+            "JOIN specialites sp ON sp.id = s.specialite_id ";
+
+    private static final String SELECT_ALL =
+            SELECT_BASE + "ORDER BY st.id";
+
+    private static final String SELECT_BY_ID =
+            SELECT_BASE + "WHERE st.id = ?";
+
+    private static final String INSERT =
+            "INSERT INTO stagiaires (nom, prenom, sexe, date_naissance, adresse, " +
+            "telephone, email, date_inscription, groupe_id) " +
+            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)";
+
+    private static final String UPDATE =
+            "UPDATE stagiaires SET nom = ?, prenom = ?, sexe = ?, date_naissance = ?, " +
+            "adresse = ?, telephone = ?, email = ?, date_inscription = ?, groupe_id = ? " +
+            "WHERE id = ?";
+
+    private static final String DELETE =
+            "DELETE FROM stagiaires WHERE id = ?";
+
+    private static final String COUNT_BY_GROUPE =
+            "SELECT COUNT(*) FROM stagiaires WHERE groupe_id = ?";
+
+    public List<Stagiaire> findAll() throws SQLException {
+        List<Stagiaire> stagiaires = new ArrayList<>();
+
+        try (Connection connection = DatabaseConfig.getConnection();
+             PreparedStatement statement = connection.prepareStatement(SELECT_ALL);
+             ResultSet resultSet = statement.executeQuery()) {
+
+            while (resultSet.next()) {
+                stagiaires.add(map(resultSet));
+            }
+        }
+
+        return stagiaires;
+    }
+
+    public Optional<Stagiaire> findById(int id) throws SQLException {
+        try (Connection connection = DatabaseConfig.getConnection();
+             PreparedStatement statement = connection.prepareStatement(SELECT_BY_ID)) {
+
+            statement.setInt(1, id);
+
+            try (ResultSet resultSet = statement.executeQuery()) {
+                if (resultSet.next()) {
+                    return Optional.of(map(resultSet));
+                }
+                return Optional.empty();
+            }
+        }
+    }
+
+    public int create(Stagiaire stagiaire) throws SQLException {
+        try (Connection connection = DatabaseConfig.getConnection();
+             PreparedStatement statement = connection.prepareStatement(
+                     INSERT, Statement.RETURN_GENERATED_KEYS)) {
+
+            bindStagiaire(statement, stagiaire, 1);
+            statement.executeUpdate();
+
+            try (ResultSet generatedKeys = statement.getGeneratedKeys()) {
+                if (generatedKeys.next()) {
+                    return generatedKeys.getInt(1);
+                }
+                throw new SQLException("Creating stagiaire failed: no generated ID returned");
+            }
+        }
+    }
+
+    public boolean update(Stagiaire stagiaire) throws SQLException {
+        try (Connection connection = DatabaseConfig.getConnection();
+             PreparedStatement statement = connection.prepareStatement(UPDATE)) {
+
+            int nextIndex = bindStagiaire(statement, stagiaire, 1);
+            statement.setInt(nextIndex, stagiaire.getId());
+
+            return statement.executeUpdate() > 0;
+        }
+    }
+
+    public boolean deleteById(int id) throws SQLException {
+        try (Connection connection = DatabaseConfig.getConnection();
+             PreparedStatement statement = connection.prepareStatement(DELETE)) {
+
+            statement.setInt(1, id);
+            return statement.executeUpdate() > 0;
+        }
+    }
+
+    public boolean existsByGroupeId(int groupeId) throws SQLException {
+        try (Connection connection = DatabaseConfig.getConnection();
+             PreparedStatement statement = connection.prepareStatement(COUNT_BY_GROUPE)) {
+
+            statement.setInt(1, groupeId);
+
+            try (ResultSet resultSet = statement.executeQuery()) {
+                return resultSet.next() && resultSet.getInt(1) > 0;
+            }
+        }
+    }
+
+    private int bindStagiaire(
+            PreparedStatement statement, Stagiaire stagiaire, int startIndex) throws SQLException {
+
+        int index = startIndex;
+
+        statement.setString(index++, stagiaire.getNom());
+        statement.setString(index++, stagiaire.getPrenom());
+        statement.setString(index++, stagiaire.getSexe());
+
+        if (stagiaire.getDateNaissance() == null) {
+            statement.setNull(index++, Types.DATE);
+        } else {
+            statement.setDate(index++, Date.valueOf(stagiaire.getDateNaissance()));
+        }
+
+        statement.setString(index++, stagiaire.getAdresse());
+        statement.setString(index++, stagiaire.getTelephone());
+        statement.setString(index++, stagiaire.getEmail());
+        statement.setDate(index++, Date.valueOf(stagiaire.getDateInscription()));
+        statement.setInt(index++, stagiaire.getGroupeId());
+
+        return index;
+    }
+
+    private Stagiaire map(ResultSet resultSet) throws SQLException {
+        Stagiaire stagiaire = new Stagiaire(
+                resultSet.getInt("id"),
+                resultSet.getString("nom"),
+                resultSet.getString("prenom"),
+                resultSet.getString("sexe"),
+                toLocalDate(resultSet.getDate("date_naissance")),
+                resultSet.getString("adresse"),
+                resultSet.getString("telephone"),
+                resultSet.getString("email"),
+                toLocalDate(resultSet.getDate("date_inscription")),
+                resultSet.getInt("groupe_id")
+        );
+
+        stagiaire.setGroupeNom(resultSet.getString("groupe_nom"));
+        stagiaire.setSectionNumero(resultSet.getInt("section_numero"));
+        stagiaire.setSpecialiteNom(resultSet.getString("specialite_nom"));
+        stagiaire.setSpecialiteCode(resultSet.getString("specialite_code"));
+
+        return stagiaire;
+    }
+
+    private LocalDate toLocalDate(Date date) {
+        return date == null ? null : date.toLocalDate();
+    }
+}
+
+
+============================================================
+FILE: main/java/com/insfp/service/GroupeService.java
+============================================================
+package com.insfp.service;
+
+import com.insfp.model.Groupe;
+import com.insfp.repository.GroupeRepository;
+import com.insfp.repository.SectionRepository;
+import com.insfp.repository.StagiaireRepository;
+
+import java.sql.SQLException;
+import java.util.List;
+
+public class GroupeService {
+
+    private static final int MAX_NOM_LENGTH = 100;
+
+    private final GroupeRepository groupeRepository = new GroupeRepository();
+    private final SectionRepository sectionRepository = new SectionRepository();
+    private final StagiaireRepository stagiaireRepository = new StagiaireRepository();
+
+    public List<Groupe> getAll() throws ServiceException {
+        try {
+            return groupeRepository.findAll();
+        } catch (SQLException e) {
+            throw ServiceException.databaseError(e);
+        }
+    }
+
+    public Groupe getById(int id) throws ServiceException {
+        if (id <= 0) {
+            throw new ServiceException("VALIDATION_ERROR", "Group ID must be positive");
+        }
+
+        try {
+            return groupeRepository.findById(id)
+                    .orElseThrow(() -> new ServiceException(
+                            "GROUPE_NOT_FOUND",
+                            "Group with ID " + id + " does not exist"));
+        } catch (SQLException e) {
+            throw ServiceException.databaseError(e);
+        }
+    }
+
+    public List<Groupe> getBySection(int sectionId) throws ServiceException {
+        if (sectionId <= 0) {
+            throw new ServiceException("VALIDATION_ERROR", "Section ID must be positive");
+        }
+
+        try {
+            if (sectionRepository.findById(sectionId).isEmpty()) {
+                throw new ServiceException(
+                        "INVALID_SECTION",
+                        "Section with ID " + sectionId + " does not exist");
+            }
+            return groupeRepository.findBySectionId(sectionId);
+        } catch (SQLException e) {
+            throw ServiceException.databaseError(e);
+        }
+    }
+
+    public Groupe create(Groupe groupe) throws ServiceException {
+        validate(groupe);
+
+        try {
+            if (groupeRepository.existsByNomAndSection(
+                    groupe.getNom(), groupe.getSectionId(), 0)) {
+                throw new ServiceException(
+                        "DUPLICATE_GROUPE",
+                        "Group name already exists for this section");
+            }
+
+            int id = groupeRepository.create(groupe);
+            groupe.setId(id);
+            return groupe;
+        } catch (SQLException e) {
+            throw ServiceException.databaseError(e);
+        }
+    }
+
+    public Groupe update(Groupe groupe) throws ServiceException {
+        if (groupe == null || groupe.getId() <= 0) {
+            throw new ServiceException("VALIDATION_ERROR", "Group ID must be positive");
+        }
+
+        validate(groupe);
+
+        try {
+            if (groupeRepository.findById(groupe.getId()).isEmpty()) {
+                throw new ServiceException(
+                        "GROUPE_NOT_FOUND",
+                        "Group with ID " + groupe.getId() + " does not exist");
+            }
+            if (groupeRepository.existsByNomAndSection(
+                    groupe.getNom(), groupe.getSectionId(), groupe.getId())) {
+                throw new ServiceException(
+                        "DUPLICATE_GROUPE",
+                        "Group name already exists for this section");
+            }
+
+            if (!groupeRepository.update(groupe)) {
+                throw new ServiceException(
+                        "GROUPE_NOT_FOUND",
+                        "Group with ID " + groupe.getId() + " does not exist");
+            }
+            return groupe;
+        } catch (SQLException e) {
+            throw ServiceException.databaseError(e);
+        }
+    }
+
+    public void delete(int id) throws ServiceException {
+        if (id <= 0) {
+            throw new ServiceException("VALIDATION_ERROR", "Group ID must be positive");
+        }
+
+        try {
+            if (groupeRepository.findById(id).isEmpty()) {
+                throw new ServiceException(
+                        "GROUPE_NOT_FOUND",
+                        "Group with ID " + id + " does not exist");
+            }
+            if (stagiaireRepository.existsByGroupeId(id)) {
+                throw new ServiceException(
+                        "DELETE_CONFLICT",
+                        "Group cannot be deleted because it contains trainees");
+            }
+            if (!groupeRepository.deleteById(id)) {
+                throw new ServiceException(
+                        "GROUPE_NOT_FOUND",
+                        "Group with ID " + id + " does not exist");
+            }
+        } catch (SQLException e) {
+            throw ServiceException.databaseError(e);
+        }
+    }
+
+    private void validate(Groupe groupe) throws ServiceException {
+        if (groupe == null) {
+            throw new ServiceException("VALIDATION_ERROR", "Group data is required");
+        }
+
+        if (groupe.getNom() == null || groupe.getNom().trim().isEmpty()) {
+            throw new ServiceException("VALIDATION_ERROR", "Group name is required");
+        }
+
+        String nom = groupe.getNom().trim();
+        if (nom.length() > MAX_NOM_LENGTH) {
+            throw new ServiceException(
+                    "VALIDATION_ERROR",
+                    "Group name must not exceed " + MAX_NOM_LENGTH + " characters");
+        }
+        groupe.setNom(nom);
+
+        if (groupe.getSectionId() <= 0) {
+            throw new ServiceException("VALIDATION_ERROR", "Section ID must be positive");
+        }
+
+        try {
+            if (sectionRepository.findById(groupe.getSectionId()).isEmpty()) {
+                throw new ServiceException(
+                        "INVALID_SECTION",
+                        "Section with ID " + groupe.getSectionId() + " does not exist");
+            }
+        } catch (SQLException e) {
+            throw ServiceException.databaseError(e);
+        }
+    }
+}
+
+
+============================================================
+FILE: main/java/com/insfp/service/SectionService.java
+============================================================
+package com.insfp.service;
+
+import com.insfp.model.Section;
+import com.insfp.repository.GroupeRepository;
+import com.insfp.repository.SectionRepository;
+import com.insfp.repository.SpecialiteRepository;
+
+import java.sql.SQLException;
+import java.util.List;
+
+public class SectionService {
+
+    private final SectionRepository sectionRepository = new SectionRepository();
+    private final SpecialiteRepository specialiteRepository = new SpecialiteRepository();
+    private final GroupeRepository groupeRepository = new GroupeRepository();
+
+    public List<Section> getAll() throws ServiceException {
+        try {
+            return sectionRepository.findAll();
+        } catch (SQLException e) {
+            throw ServiceException.databaseError(e);
+        }
+    }
+
+    public Section getById(int id) throws ServiceException {
+        if (id <= 0) {
+            throw new ServiceException("VALIDATION_ERROR", "Section ID must be positive");
+        }
+
+        try {
+            return sectionRepository.findById(id)
+                    .orElseThrow(() -> new ServiceException(
+                            "SECTION_NOT_FOUND",
+                            "Section with ID " + id + " does not exist"));
+        } catch (SQLException e) {
+            throw ServiceException.databaseError(e);
+        }
+    }
+
+    public List<Section> getBySpecialite(int specialiteId) throws ServiceException {
+        if (specialiteId <= 0) {
+            throw new ServiceException("VALIDATION_ERROR", "Speciality ID must be positive");
+        }
+
+        try {
+            if (specialiteRepository.findById(specialiteId).isEmpty()) {
+                throw new ServiceException(
+                        "INVALID_SPECIALITE",
+                        "Speciality with ID " + specialiteId + " does not exist");
+            }
+            return sectionRepository.findBySpecialiteId(specialiteId);
+        } catch (SQLException e) {
+            throw ServiceException.databaseError(e);
+        }
+    }
+
+    public Section create(Section section) throws ServiceException {
+        validate(section);
+
+        try {
+            if (sectionRepository.existsByNumeroAndSpecialite(
+                    section.getNumero(), section.getSpecialiteId(), 0)) {
+                throw new ServiceException(
+                        "DUPLICATE_SECTION",
+                        "Section number already exists for this speciality");
+            }
+
+            int id = sectionRepository.create(section);
+            section.setId(id);
+            return section;
+        } catch (SQLException e) {
+            throw ServiceException.databaseError(e);
+        }
+    }
+
+    public Section update(Section section) throws ServiceException {
+        if (section == null || section.getId() <= 0) {
+            throw new ServiceException("VALIDATION_ERROR", "Section ID must be positive");
+        }
+
+        validate(section);
+
+        try {
+            if (sectionRepository.findById(section.getId()).isEmpty()) {
+                throw new ServiceException(
+                        "SECTION_NOT_FOUND",
+                        "Section with ID " + section.getId() + " does not exist");
+            }
+            if (sectionRepository.existsByNumeroAndSpecialite(
+                    section.getNumero(), section.getSpecialiteId(), section.getId())) {
+                throw new ServiceException(
+                        "DUPLICATE_SECTION",
+                        "Section number already exists for this speciality");
+            }
+
+            if (!sectionRepository.update(section)) {
+                throw new ServiceException(
+                        "SECTION_NOT_FOUND",
+                        "Section with ID " + section.getId() + " does not exist");
+            }
+            return section;
+        } catch (SQLException e) {
+            throw ServiceException.databaseError(e);
+        }
+    }
+
+    public void delete(int id) throws ServiceException {
+        if (id <= 0) {
+            throw new ServiceException("VALIDATION_ERROR", "Section ID must be positive");
+        }
+
+        try {
+            if (sectionRepository.findById(id).isEmpty()) {
+                throw new ServiceException(
+                        "SECTION_NOT_FOUND",
+                        "Section with ID " + id + " does not exist");
+            }
+            if (groupeRepository.existsBySectionId(id)) {
+                throw new ServiceException(
+                        "DELETE_CONFLICT",
+                        "Section cannot be deleted because it contains groups");
+            }
+            if (!sectionRepository.deleteById(id)) {
+                throw new ServiceException(
+                        "SECTION_NOT_FOUND",
+                        "Section with ID " + id + " does not exist");
+            }
+        } catch (SQLException e) {
+            throw ServiceException.databaseError(e);
+        }
+    }
+
+    private void validate(Section section) throws ServiceException {
+        if (section == null) {
+            throw new ServiceException("VALIDATION_ERROR", "Section data is required");
+        }
+        if (section.getNumero() <= 0) {
+            throw new ServiceException("VALIDATION_ERROR", "Section number must be positive");
+        }
+        if (section.getSpecialiteId() <= 0) {
+            throw new ServiceException("VALIDATION_ERROR", "Speciality ID must be positive");
+        }
+
+        try {
+            if (specialiteRepository.findById(section.getSpecialiteId()).isEmpty()) {
+                throw new ServiceException(
+                        "INVALID_SPECIALITE",
+                        "Speciality with ID " + section.getSpecialiteId() + " does not exist");
+            }
+        } catch (SQLException e) {
+            throw ServiceException.databaseError(e);
+        }
+    }
+}
+
+
+============================================================
+FILE: main/java/com/insfp/service/ServiceException.java
+============================================================
+package com.insfp.service;
+
+import java.sql.SQLException;
+
+public class ServiceException extends Exception {
+
+    private final String code;
+
+    public ServiceException(String code, String message) {
+        super(message);
+        this.code = code;
+    }
+
+    public ServiceException(String code, String message, Throwable cause) {
+        super(message, cause);
+        this.code = code;
+    }
+
+    public String getCode() {
+        return code;
+    }
+
+    public static ServiceException databaseError(SQLException cause) {
+        return new ServiceException("DATABASE_ERROR", "Database operation failed", cause);
+    }
+}
+
+
+============================================================
+FILE: main/java/com/insfp/service/SpecialiteService.java
+============================================================
+package com.insfp.service;
+
+import com.insfp.model.Specialite;
+import com.insfp.repository.SectionRepository;
+import com.insfp.repository.SpecialiteRepository;
+
+import java.sql.SQLException;
+import java.util.List;
+
+public class SpecialiteService {
+
+    private static final int MAX_NOM_LENGTH = 150;
+    private static final int MAX_CODE_LENGTH = 20;
+
+    private final SpecialiteRepository specialiteRepository = new SpecialiteRepository();
+    private final SectionRepository sectionRepository = new SectionRepository();
+
+    public List<Specialite> getAll() throws ServiceException {
+        try {
+            return specialiteRepository.findAll();
+        } catch (SQLException e) {
+            throw ServiceException.databaseError(e);
+        }
+    }
+
+    public Specialite getById(int id) throws ServiceException {
+        if (id <= 0) {
+            throw new ServiceException("VALIDATION_ERROR", "Speciality ID must be positive");
+        }
+
+        try {
+            return specialiteRepository.findById(id)
+                    .orElseThrow(() -> new ServiceException(
+                            "SPECIALITE_NOT_FOUND",
+                            "Speciality with ID " + id + " does not exist"));
+        } catch (SQLException e) {
+            throw ServiceException.databaseError(e);
+        }
+    }
+
+    public Specialite create(Specialite specialite) throws ServiceException {
+        validate(specialite);
+
+        try {
+            if (specialiteRepository.existsByNom(specialite.getNom(), 0)) {
+                throw new ServiceException(
+                        "DUPLICATE_SPECIALITE", "Speciality name already exists");
+            }
+            if (specialiteRepository.existsByCode(specialite.getCode(), 0)) {
+                throw new ServiceException(
+                        "DUPLICATE_SPECIALITE", "Speciality code already exists");
+            }
+
+            int id = specialiteRepository.create(specialite);
+            specialite.setId(id);
+            return specialite;
+        } catch (SQLException e) {
+            throw ServiceException.databaseError(e);
+        }
+    }
+
+    public Specialite update(Specialite specialite) throws ServiceException {
+        if (specialite == null || specialite.getId() <= 0) {
+            throw new ServiceException("VALIDATION_ERROR", "Speciality ID must be positive");
+        }
+
+        validate(specialite);
+
+        try {
+            if (specialiteRepository.findById(specialite.getId()).isEmpty()) {
+                throw new ServiceException(
+                        "SPECIALITE_NOT_FOUND",
+                        "Speciality with ID " + specialite.getId() + " does not exist");
+            }
+            if (specialiteRepository.existsByNom(specialite.getNom(), specialite.getId())) {
+                throw new ServiceException(
+                        "DUPLICATE_SPECIALITE", "Speciality name already exists");
+            }
+            if (specialiteRepository.existsByCode(specialite.getCode(), specialite.getId())) {
+                throw new ServiceException(
+                        "DUPLICATE_SPECIALITE", "Speciality code already exists");
+            }
+
+            if (!specialiteRepository.update(specialite)) {
+                throw new ServiceException(
+                        "SPECIALITE_NOT_FOUND",
+                        "Speciality with ID " + specialite.getId() + " does not exist");
+            }
+            return specialite;
+        } catch (SQLException e) {
+            throw ServiceException.databaseError(e);
+        }
+    }
+
+    public void delete(int id) throws ServiceException {
+        if (id <= 0) {
+            throw new ServiceException("VALIDATION_ERROR", "Speciality ID must be positive");
+        }
+
+        try {
+            if (specialiteRepository.findById(id).isEmpty()) {
+                throw new ServiceException(
+                        "SPECIALITE_NOT_FOUND",
+                        "Speciality with ID " + id + " does not exist");
+            }
+            if (sectionRepository.existsBySpecialiteId(id)) {
+                throw new ServiceException(
+                        "DELETE_CONFLICT",
+                        "Speciality cannot be deleted because it contains sections");
+            }
+            if (!specialiteRepository.deleteById(id)) {
+                throw new ServiceException(
+                        "SPECIALITE_NOT_FOUND",
+                        "Speciality with ID " + id + " does not exist");
+            }
+        } catch (SQLException e) {
+            throw ServiceException.databaseError(e);
+        }
+    }
+
+    private void validate(Specialite specialite) throws ServiceException {
+        if (specialite == null) {
+            throw new ServiceException("VALIDATION_ERROR", "Speciality data is required");
+        }
+
+        specialite.setNom(requireText(specialite.getNom(), "Speciality name", MAX_NOM_LENGTH));
+        specialite.setCode(requireText(specialite.getCode(), "Speciality code", MAX_CODE_LENGTH));
+    }
+
+    private String requireText(String value, String field, int maxLength)
+            throws ServiceException {
+
+        if (value == null || value.trim().isEmpty()) {
+            throw new ServiceException("VALIDATION_ERROR", field + " is required");
+        }
+
+        String trimmed = value.trim();
+        if (trimmed.length() > maxLength) {
+            throw new ServiceException(
+                    "VALIDATION_ERROR",
+                    field + " must not exceed " + maxLength + " characters");
+        }
+        return trimmed;
+    }
+}
+
+
+============================================================
+FILE: main/java/com/insfp/service/StagiaireService.java
+============================================================
+package com.insfp.service;
+
+import com.insfp.model.Stagiaire;
+import com.insfp.repository.GroupeRepository;
+import com.insfp.repository.StagiaireRepository;
+
+import java.sql.SQLException;
+import java.time.LocalDate;
+import java.util.List;
+import java.util.regex.Pattern;
+
+public class StagiaireService {
+
+    private static final int MAX_NOM_LENGTH = 100;
+    private static final int MAX_PRENOM_LENGTH = 100;
+    private static final int MAX_ADRESSE_LENGTH = 255;
+    private static final int MAX_TELEPHONE_LENGTH = 20;
+    private static final int MAX_EMAIL_LENGTH = 150;
+
+    private static final Pattern EMAIL_PATTERN =
+            Pattern.compile("^[^@\\s]+@[^@\\s]+\\.[^@\\s]+$");
+
+    private final StagiaireRepository stagiaireRepository = new StagiaireRepository();
+    private final GroupeRepository groupeRepository = new GroupeRepository();
+
+    public List<Stagiaire> getAll() throws ServiceException {
+        try {
+            return stagiaireRepository.findAll();
+        } catch (SQLException e) {
+            throw ServiceException.databaseError(e);
+        }
+    }
+
+    public Stagiaire getById(int id) throws ServiceException {
+        if (id <= 0) {
+            throw new ServiceException("VALIDATION_ERROR", "Trainee ID must be positive");
+        }
+
+        try {
+            return stagiaireRepository.findById(id)
+                    .orElseThrow(() -> new ServiceException(
+                            "STAGIAIRE_NOT_FOUND",
+                            "Trainee with ID " + id + " does not exist"));
+        } catch (SQLException e) {
+            throw ServiceException.databaseError(e);
+        }
+    }
+
+    public Stagiaire create(Stagiaire stagiaire) throws ServiceException {
+        validate(stagiaire);
+
+        try {
+            int id = stagiaireRepository.create(stagiaire);
+            stagiaire.setId(id);
+            return stagiaire;
+        } catch (SQLException e) {
+            throw ServiceException.databaseError(e);
+        }
+    }
+
+    public Stagiaire update(Stagiaire stagiaire) throws ServiceException {
+        if (stagiaire == null || stagiaire.getId() <= 0) {
+            throw new ServiceException("VALIDATION_ERROR", "Trainee ID must be positive");
+        }
+
+        validate(stagiaire);
+
+        try {
+            if (stagiaireRepository.findById(stagiaire.getId()).isEmpty()) {
+                throw new ServiceException(
+                        "STAGIAIRE_NOT_FOUND",
+                        "Trainee with ID " + stagiaire.getId() + " does not exist");
+            }
+
+            if (!stagiaireRepository.update(stagiaire)) {
+                throw new ServiceException(
+                        "STAGIAIRE_NOT_FOUND",
+                        "Trainee with ID " + stagiaire.getId() + " does not exist");
+            }
+            return stagiaire;
+        } catch (SQLException e) {
+            throw ServiceException.databaseError(e);
+        }
+    }
+
+    public void delete(int id) throws ServiceException {
+        if (id <= 0) {
+            throw new ServiceException("VALIDATION_ERROR", "Trainee ID must be positive");
+        }
+
+        try {
+            if (stagiaireRepository.findById(id).isEmpty()) {
+                throw new ServiceException(
+                        "STAGIAIRE_NOT_FOUND",
+                        "Trainee with ID " + id + " does not exist");
+            }
+            if (!stagiaireRepository.deleteById(id)) {
+                throw new ServiceException(
+                        "STAGIAIRE_NOT_FOUND",
+                        "Trainee with ID " + id + " does not exist");
+            }
+        } catch (SQLException e) {
+            throw ServiceException.databaseError(e);
+        }
+    }
+
+    private void validate(Stagiaire stagiaire) throws ServiceException {
+        if (stagiaire == null) {
+            throw new ServiceException("VALIDATION_ERROR", "Trainee data is required");
+        }
+
+        stagiaire.setNom(requireText(
+                stagiaire.getNom(), "Trainee last name", MAX_NOM_LENGTH));
+        stagiaire.setPrenom(requireText(
+                stagiaire.getPrenom(), "Trainee first name", MAX_PRENOM_LENGTH));
+
+        validateSexe(stagiaire);
+        validateBirthDate(stagiaire);
+        validateDates(stagiaire);
+
+        stagiaire.setAdresse(optionalText(
+                stagiaire.getAdresse(), "Address", MAX_ADRESSE_LENGTH));
+        stagiaire.setTelephone(optionalText(
+                stagiaire.getTelephone(), "Phone", MAX_TELEPHONE_LENGTH));
+        stagiaire.setEmail(optionalText(
+                stagiaire.getEmail(), "Email", MAX_EMAIL_LENGTH));
+
+        if (stagiaire.getEmail() != null
+                && !EMAIL_PATTERN.matcher(stagiaire.getEmail()).matches()) {
+            throw new ServiceException("INVALID_EMAIL", "Email format is invalid");
+        }
+
+        if (stagiaire.getGroupeId() <= 0) {
+            throw new ServiceException("VALIDATION_ERROR", "Group ID must be positive");
+        }
+
+        try {
+            if (groupeRepository.findById(stagiaire.getGroupeId()).isEmpty()) {
+                throw new ServiceException(
+                        "INVALID_GROUP",
+                        "Group with ID " + stagiaire.getGroupeId() + " does not exist");
+            }
+        } catch (SQLException e) {
+            throw ServiceException.databaseError(e);
+        }
+    }
+
+    private void validateSexe(Stagiaire stagiaire) throws ServiceException {
+        if (stagiaire.getSexe() == null) {
+            throw new ServiceException("INVALID_SEXE", "Gender is required");
+        }
+
+        String sexe = stagiaire.getSexe().trim();
+        if ("male".equalsIgnoreCase(sexe)) {
+            stagiaire.setSexe("Male");
+        } else if ("female".equalsIgnoreCase(sexe)) {
+            stagiaire.setSexe("Female");
+        } else {
+            throw new ServiceException(
+                    "INVALID_SEXE", "Gender must be Male or Female");
+        }
+    }
+
+    private void validateBirthDate(Stagiaire stagiaire) throws ServiceException {
+        LocalDate dateNaissance = stagiaire.getDateNaissance();
+        if (dateNaissance != null && dateNaissance.isAfter(LocalDate.now())) {
+            throw new ServiceException(
+                    "INVALID_DATE", "Birth date cannot be in the future");
+        }
+    }
+
+    private void validateDates(Stagiaire stagiaire) throws ServiceException {
+        if (stagiaire.getDateInscription() == null) {
+            throw new ServiceException("INVALID_DATE", "Registration date is required");
+        }
+        if (stagiaire.getDateInscription().isAfter(LocalDate.now())) {
+            throw new ServiceException(
+                    "INVALID_DATE", "Registration date cannot be in the future");
+        }
+    }
+
+    private String requireText(String value, String field, int maxLength)
+            throws ServiceException {
+
+        if (value == null || value.trim().isEmpty()) {
+            throw new ServiceException("VALIDATION_ERROR", field + " is required");
+        }
+
+        String trimmed = value.trim();
+        if (trimmed.length() > maxLength) {
+            throw new ServiceException(
+                    "VALIDATION_ERROR",
+                    field + " must not exceed " + maxLength + " characters");
+        }
+        return trimmed;
+    }
+
+    private String optionalText(String value, String field, int maxLength)
+            throws ServiceException {
+
+        if (value == null) {
+            return null;
+        }
+
+        String trimmed = value.trim();
+        if (trimmed.isEmpty()) {
+            return null;
+        }
+        if (trimmed.length() > maxLength) {
+            throw new ServiceException(
+                    "VALIDATION_ERROR",
+                    field + " must not exceed " + maxLength + " characters");
+        }
+        return trimmed;
+    }
+}
+
+
+============================================================
+FILE: main/java/com/insfp/Main.java
+============================================================
+package com.insfp;
+
+import com.insfp.network.TCPServer;
+
+import java.io.IOException;
+
+public class Main {
+
+    public static void main(String[] args) {
+        TCPServer server = new TCPServer();
+
+        Runtime.getRuntime().addShutdownHook(
+                new Thread(server::stop, "insfp-server-shutdown"));
+
+        try {
+            server.start();
+        } catch (IOException e) {
+            System.err.println("Failed to start TCP server: " + e.getMessage());
+            server.stop();
+            System.exit(1);
+        }
+    }
+}
+
+
+============================================================
+FILE: main/resources/db.properties
+============================================================
+# XAMPP MySQL (MariaDB) configuration
+db.url=jdbc:mysql://127.0.0.1:3306/gestion_insfp?useSSL=false&allowPublicKeyRetrieval=true&serverTimezone=UTC&characterEncoding=UTF-8
+db.username=root
+db.password=
+db.driver=com.mysql.cj.jdbc.Driver
+
+
+============================================================
+FILE: main/resources/server.properties
+============================================================
+server.host=0.0.0.0
+server.port=5000
+server.threads=50

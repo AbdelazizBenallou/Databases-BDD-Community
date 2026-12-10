@@ -1,0 +1,227 @@
+INSFP MANAGEMENT SYSTEM - BUILD, RUN AND TEST COMMANDS
+=====================================================
+
+Project folder:
+/home/ubuntu/Desktop/WORK/Projects/Tp_2_02
+
+
+1. BEFORE STARTING
+------------------
+- Start XAMPP.
+- Start MySQL from the XAMPP control panel.
+- Make sure the database "gestion_insfp" exists and contains the tables.
+- The server uses port 5000 by default.
+
+
+2. BUILD THE PROJECT
+--------------------
+Open a terminal and run:
+
+cd /home/ubuntu/Desktop/WORK/Projects/Tp_2_02
+./mvnw clean package
+
+Explanation:
+- clean removes old compiled files.
+- package compiles the project, downloads dependencies, and creates the
+  executable JAR file.
+- The result is:
+  target/gestion-insfp-server.jar
+
+
+3. RUN THE SERVER
+-----------------
+From the project folder:
+
+cd /home/ubuntu/Desktop/WORK/Projects/Tp_2_02
+java -jar target/gestion-insfp-server.jar
+
+Expected message:
+
+INFO: INSFP TCP server listening on 0.0.0.0:5000 with 50 worker threads
+
+Keep this terminal open. The server must stay running while you test.
+
+Alternative development command:
+
+./mvnw exec:java
+
+To run on another port:
+
+java -Dserver.port=6000 -jar target/gestion-insfp-server.jar
+
+If you change the port, use the same port in the nc commands below.
+
+
+4. OPEN A SECOND TERMINAL FOR TESTING
+-------------------------------------
+All requests below are sent from another terminal. The server terminal
+stays running.
+
+Request format:
+
+ENTITY|ACTION|PARAMETER_1|PARAMETER_2|...
+
+Each request must end with a newline. The "nc" command sends the newline
+automatically through the printf command.
+
+
+5. GET ALL STAGIAIRES
+---------------------
+Command:
+
+printf 'STAGIAIRE|GET_ALL\n' | nc 127.0.0.1 5000
+
+Explanation:
+- Sends a request to get every trainee.
+- The response contains the trainee count followed by all trainee records.
+- Fields inside one record are separated by "|".
+- Records are separated by ";".
+
+Example response:
+
+SUCCESS|STAGIAIRE_LIST|1|1|Benali|Ahmed|Male|2003-05-12|Tiaret Centre|0550123456|ahmed@example.com|2026-12-04|1|Groupe 01|1|Cyber Security|CybSec
+
+Stagiaire field order:
+
+id|nom|prenom|sexe|date_naissance|adresse|telephone|email|date_inscription|groupe_id|groupe_nom|section_numero|specialite_nom|specialite_code
+
+
+6. GET ONE STAGIAIRE BY ID
+--------------------------
+Command:
+
+printf 'STAGIAIRE|GET_BY_ID|1\n' | nc 127.0.0.1 5000
+
+Explanation:
+- 1 is the trainee ID.
+- The response contains one trainee with personal information, group name,
+  section number, speciality name, and speciality code.
+
+Example response:
+
+SUCCESS|STAGIAIRE_FOUND|1|Benali|Ahmed|Male|2003-05-12|Tiaret Centre|0550123456|ahmed@example.com|2026-12-04|1|Groupe 01|1|Cyber Security|CybSec
+
+If the ID does not exist:
+
+ERROR|STAGIAIRE_NOT_FOUND|Trainee with ID 999 does not exist
+
+
+7. ADD A NEW STAGIAIRE
+----------------------
+Before adding a trainee, find a valid group ID.
+
+Get all specialities:
+
+printf 'SPECIALITE|GET_ALL\n' | nc 127.0.0.1 5000
+
+Get sections for speciality 1:
+
+printf 'SECTION|GET_BY_SPECIALITE|1\n' | nc 127.0.0.1 5000
+
+Get groups for section 1:
+
+printf 'GROUPE|GET_BY_SECTION|1\n' | nc 127.0.0.1 5000
+
+Example: group ID 1 exists in the sample database. Therefore:
+
+printf 'STAGIAIRE|CREATE|Karim|Bensalem|Male|2004-02-20|Alger|0660112233|karim@example.com|1\n' | nc 127.0.0.1 5000
+
+Explanation of parameters:
+1. nom            = Karim
+2. prenom         = Bensalem
+3. sexe           = Male
+4. date_naissance = 2004-02-20
+5. adresse        = Alger
+6. telephone      = 0660112233
+7. email          = karim@example.com
+8. groupe_id      = 1
+
+Notes:
+- The registration date is added automatically by the server.
+- The group must exist, otherwise the server returns INVALID_GROUP.
+- sexe must be Male or Female.
+
+Example success response:
+
+SUCCESS|STAGIAIRE_CREATED|7
+
+The number after STAGIAIRE_CREATED is the new trainee ID. It may be different
+on your database. Use that returned ID in the GET_BY_ID command:
+
+printf 'STAGIAIRE|GET_BY_ID|7\n' | nc 127.0.0.1 5000
+
+
+8. INTERACTIVE TESTING WITH NC
+------------------------------
+Start an interactive connection:
+
+nc 127.0.0.1 5000
+
+Then type a request and press Enter:
+
+SPECIALITE|GET_ALL
+
+Type another request on the next line:
+
+SECTION|GET_BY_SPECIALITE|1
+
+You can keep sending requests on the same connection.
+Press Ctrl+C to disconnect.
+
+
+9. USEFUL EXTRA REQUESTS
+------------------------
+Get all specialities:
+
+printf 'SPECIALITE|GET_ALL\n' | nc 127.0.0.1 5000
+
+Get one speciality:
+
+printf 'SPECIALITE|GET_BY_ID|1\n' | nc 127.0.0.1 5000
+
+Get all sections:
+
+printf 'SECTION|GET_ALL\n' | nc 127.0.0.1 5000
+
+Get all groups:
+
+printf 'GROUPE|GET_ALL\n' | nc 127.0.0.1 5000
+
+Delete a trainee:
+
+printf 'STAGIAIRE|DELETE|7\n' | nc 127.0.0.1 5000
+
+
+10. IMPORTANT PROTOCOL RULES
+----------------------------
+- Requests and responses use UTF-8 text.
+- Each request is one line ending with a newline.
+- The server sends exactly one response line per request.
+- Use a backslash if a text value contains a separator:
+
+  Text contains      Send as
+  |                  \|
+  ;                  \;
+  \                  \\
+  newline            \n
+
+Example: the address "Alger|Centre" must be sent as "Alger\|Centre".
+
+
+11. STOP THE SERVER
+-------------------
+Go to the server terminal and press:
+
+Ctrl+C
+
+
+12. CONFIGURATION FILES
+-----------------------
+Server host, port, and thread count:
+src/main/resources/server.properties
+
+Database connection:
+src/main/resources/db.properties
+
+Complete protocol documentation:
+PROTOCOL.md
